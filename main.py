@@ -1,155 +1,61 @@
 
 import os
 import random
+from io import BytesIO
+from PIL import Image, ImageDraw
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import (
-    Application,
-    CommandHandler,
-    CallbackQueryHandler,
-    ContextTypes,
-)
+def make_image():
+    img = Image.new("RGB", (800, 300), "#17202b")
+    draw = ImageDraw.Draw(img)
 
-ODDS = [1.54, 1.93, 2.41, 4.02, 6.71, 11.18, 27.97, 69.93, 349.68]
+    chosen = random.sample(range(5), 4)
 
-games = {}
+    draw.text((260, 25), "APPLE FORTUNE", fill="white")
 
+    for i in range(5):
+        x = 25 + i * 155
+        color = "#16864b" if i in chosen else "#555e68"
 
-def create_game():
-    fields = []
+        draw.rounded_rectangle(
+            (x, 90, x + 130, 220),
+            radius=20,
+            fill=color
+        )
 
-    for level in range(9):
-        if level < 3:
-            apples = [0, 0, 1, 0, 0]
-        elif level < 8:
-            apples = [0, 1, 1, 0, 1]
-        else:
-            apples = [0, 1, 1, 1, 1]
+        if i in chosen:
+            draw.ellipse((x+40, 120, x+90, 175), fill="#ff3030")
+            draw.ellipse((x+53, 108, x+78, 135), fill="#ff3030")
+            draw.ellipse((x+65, 100, x+85, 115), fill="#55cc55")
+            draw.text((x+55, 180), "✓", fill="white")
 
-        random.shuffle(apples)
-        fields.append(apples.copy())
+    draw.text((230, 250), "4 RANDOM GUESSES - NOT GUARANTEED",
+              fill="white")
 
-    return {
-        "level": 0,
-        "stake": 100,
-        "fields": fields,
-    }
-
+    output = BytesIO()
+    img.save(output, format="PNG")
+    output.seek(0)
+    return output
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    keyboard = [
-        [InlineKeyboardButton("🍎 ابدأ المحاكاة", callback_data="start")]
-    ]
-
     await update.message.reply_text(
-        "🍎 مرحبا بك في Apple Fortune\n\n"
-        "محاكاة عشوائية للتجربة فقط.\n"
-        "الرصيد افتراضي وليس حقيقياً.",
-        reply_markup=InlineKeyboardMarkup(keyboard),
+        "🍎 مرحبا! اكتب /guess باش نبعثلك صورة التخمينات."
     )
 
-
-async def show_level(query, user_id):
-    game = games[user_id]
-    level = game["level"]
-
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                f"🍎 {i}",
-                callback_data=f"pick:{i - 1}"
-            )
-            for i in range(1, 6)
-        ],
-        [InlineKeyboardButton("🛑 توقف وخروج", callback_data="stop")],
-    ]
-
-    await query.edit_message_text(
-        f"🍏 المرحلة: {level + 1}/9\n"
-        f"المضاعف: x{ODDS[level]}\n"
-        f"الرصيد الافتراضي: {game['stake']}\n\n"
-        "اختار خانة:",
-        reply_markup=InlineKeyboardMarkup(keyboard),
+async def guess(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    photo = make_image()
+    await update.message.reply_photo(
+        photo=photo,
+        caption="🍏 4 تخمينات عشوائية. ماشي تفاحات مضمونة."
     )
-
-
-async def choose(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-
-    user_id = query.from_user.id
-
-    if query.data == "start":
-        games[user_id] = create_game()
-        await show_level(query, user_id)
-        return
-
-    if user_id not in games:
-        await query.edit_message_text("اكتب /start للبدء من جديد.")
-        return
-
-    if query.data == "stop":
-        del games[user_id]
-        await query.edit_message_text(
-            "🛑 توقفت المحاكاة.\nاكتب /start للعب مجدداً."
-        )
-        return
-
-    if not query.data.startswith("pick:"):
-        return
-
-    game = games[user_id]
-    choice = int(query.data.split(":")[1])
-    level = game["level"]
-
-    if not 0 <= choice < 5:
-        return
-
-    if game["fields"][level][choice] == 1:
-        del games[user_id]
-        await query.edit_message_text(
-            "🍏 انتهت المحاكاة!\n"
-            "اخترت تفاحة خاسرة.\n\n"
-            "هذه نتيجة عشوائية وليست نتيجة 1xBet.\n"
-            "اكتب /start للمحاولة مجدداً."
-        )
-        return
-
-    result = game["stake"] * ODDS[level]
-    game["level"] += 1
-
-    if game["level"] == 9:
-        del games[user_id]
-        await query.edit_message_text(
-            f"🏆 أكملت المراحل التسع!\n"
-            f"النتيجة الافتراضية: {result:.2f}\n\n"
-            "لا يوجد ربح حقيقي."
-        )
-        return
-
-    await query.edit_message_text(
-        f"✅ نجحت في المرحلة {level + 1}!\n"
-        f"النتيجة الافتراضية: {result:.2f}"
-    )
-
-    await show_level(query, user_id)
-
 
 def main():
     token = os.getenv("TELEGRAM_TOKEN")
-
-    if not token:
-        raise RuntimeError("TELEGRAM_TOKEN missing")
-
     app = Application.builder().token(token).build()
-
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(choose))
-
-    print("Apple Fortune Bot is running...")
-
+    app.add_handler(CommandHandler("guess", guess))
     app.run_polling()
-
 
 if __name__ == "__main__":
     main()
